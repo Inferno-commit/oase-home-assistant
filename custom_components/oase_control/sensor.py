@@ -2,13 +2,85 @@
 
 from __future__ import annotations
 
-from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
-from homeassistant.const import EntityCategory, SIGNAL_STRENGTH_DECIBELS_MILLIWATT, UnitOfTime
-from homeassistant.core import HomeAssistant
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorEntityDescription,
+    SensorStateClass,
+)
+from homeassistant.const import (
+    REVOLUTIONS_PER_MINUTE,
+    SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
+    EntityCategory,
+    UnitOfPower,
+    UnitOfTemperature,
+    UnitOfTime,
+)
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import OaseConfigEntry
 from .entity import OaseDeviceEntity, OaseEntity
+from .measurements import (
+    CLEANINGS_24H,
+    CLEANINGS_TOTAL,
+    MOTOR_FAILURES,
+    POWER,
+    SPEED,
+    WATER_TEMPERATURE,
+    OaseMeasurementCoordinator,
+)
+
+MEASUREMENT_DESCRIPTIONS = {
+    description.key: description
+    for description in (
+        SensorEntityDescription(
+            key=WATER_TEMPERATURE,
+            name="Water temperature",
+            device_class=SensorDeviceClass.TEMPERATURE,
+            native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+            state_class=SensorStateClass.MEASUREMENT,
+        ),
+        SensorEntityDescription(
+            key=CLEANINGS_24H,
+            name="Cleanings last 24 hours",
+            icon="mdi:shower-head",
+            state_class=SensorStateClass.MEASUREMENT,
+            suggested_display_precision=0,
+        ),
+        SensorEntityDescription(
+            key=CLEANINGS_TOTAL,
+            name="Cleanings total",
+            icon="mdi:counter",
+            state_class=SensorStateClass.TOTAL_INCREASING,
+            suggested_display_precision=0,
+        ),
+        SensorEntityDescription(
+            key=SPEED,
+            name="Speed",
+            icon="mdi:fan",
+            native_unit_of_measurement=REVOLUTIONS_PER_MINUTE,
+            state_class=SensorStateClass.MEASUREMENT,
+            suggested_display_precision=0,
+        ),
+        SensorEntityDescription(
+            key=POWER,
+            name="Power consumption",
+            device_class=SensorDeviceClass.POWER,
+            native_unit_of_measurement=UnitOfPower.WATT,
+            state_class=SensorStateClass.MEASUREMENT,
+            suggested_display_precision=0,
+        ),
+        SensorEntityDescription(
+            key=MOTOR_FAILURES,
+            name="Motor failures",
+            icon="mdi:alert-circle-outline",
+            entity_category=EntityCategory.DIAGNOSTIC,
+            state_class=SensorStateClass.TOTAL_INCREASING,
+            suggested_display_precision=0,
+        ),
+    )
+}
 
 
 async def async_setup_entry(
@@ -37,6 +109,82 @@ async def async_setup_entry(
             ),
         )
     )
+    _async_setup_measurements(hass, entry, async_add_entities)
+
+
+@callback
+def _async_setup_measurements(
+    hass: HomeAssistant, entry: OaseConfigEntry, async_add_entities: AddEntitiesCallback
+) -> None:
+    """Add measurements as devices report them, without delaying startup."""
+    inventory = entry.runtime_data
+    measurements = OaseMeasurementCoordinator(hass, inventory, entry)
+    known: set[tuple[str, int, str]] = set()
+
+    @callback
+    def _async_add_new() -> None:
+        entities = []
+        for (gateway_id, device_number), values in (measurements.data or {}).items():
+            gateway = inventory.data.gateway(gateway_id)
+            device = next(
+                (item for item in gateway.devices if item.device_number == device_number), None
+            ) if gateway else None
+            if device is None:
+                continue
+            for key in values:
+                if (gateway_id, device_number, key) in known:
+                    continue
+                known.add((gateway_id, device_number, key))
+                entities.append(
+                    OaseMeasurementSensor(
+                        inventory, measurements, gateway_id, device, MEASUREMENT_DESCRIPTIONS[key]
+                    )
+                )
+        if entities:
+            async_add_entities(entities)
+
+    entry.async_on_unload(measurements.async_add_listener(_async_add_new))
+    entry.async_create_background_task(
+        hass, measurements.async_refresh(), "oase_control_initial_measurements"
+    )
+
+
+class OaseMeasurementSensor(OaseDeviceEntity, SensorEntity):
+    """A live reading that an attached device reports about itself."""
+
+    def __init__(
+        self,
+        coordinator,
+        measurements: OaseMeasurementCoordinator,
+        gateway_id: str,
+        device,
+        description: SensorEntityDescription,
+    ) -> None:
+        super().__init__(coordinator, gateway_id, device)
+        self.entity_description = description
+        self._measurements = measurements
+        self._attr_unique_id = f"{gateway_id}_device_{device.device_number}_{description.key}"
+
+    async def async_added_to_hass(self) -> None:
+        """Follow both the measurements and the device's reachability."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            self._measurements.async_add_listener(self._handle_coordinator_update)
+        )
+
+    @property
+    def native_value(self) -> float | None:
+        values = (self._measurements.data or {}).get((self.gateway_id, self.device_number), {})
+        return values.get(self.entity_description.key)
+
+    @property
+    def available(self) -> bool:
+        return (
+            super().available
+            and self._measurements.last_update_success
+            and self.device_reachable
+            and self.native_value is not None
+        )
 
 
 class OaseGatewayType(OaseEntity, SensorEntity):

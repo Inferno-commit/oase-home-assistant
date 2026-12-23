@@ -39,7 +39,7 @@ class FakeClient:
             raise self.error
         if (reply := self.replies.get((int(pid), data))) is None:
             raise OaseResponseError("not acknowledged")
-        return SimpleNamespace(data=reply)
+        return SimpleNamespace(data=reply, pid=int(pid), source=uid)
 
 
 async def test_scan_finds_counter_and_temperature():
