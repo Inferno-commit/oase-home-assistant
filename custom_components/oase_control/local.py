@@ -1206,7 +1206,8 @@ class _ProbeProtocol(asyncio.DatagramProtocol):
         self._transport: asyncio.DatagramTransport | None = None
 
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
-        assert isinstance(transport, asyncio.DatagramTransport)
+        if not isinstance(transport, asyncio.DatagramTransport):
+            raise AssertionError
         self._transport = transport
         transport.sendto(self._request)
 
