@@ -18,6 +18,8 @@ O-Net frame handling.
 - Attached EGC pump power as a 0–100% number entity
 - Local-first reads and writes for FM-Master outlets and discovered EGC devices;
   cloud relay fallback when local communication is unavailable
+- Read-only `oase_control.read_device_parameters` action (administrators only)
+  that lists the parameters and sensors an attached device declares
 
 The initial inventory and local controller credential come from OASE Cloud.
 After setup, the integration discovers the controller on the LAN and uses its

@@ -9,3 +9,35 @@ local_read:
       required: false
       selector:
         text:
+
+read_device_parameters:
+  name: Read device parameters
+  description: >-
+    Reads the parameters and sensors an attached device declares, through the
+    OASE Cloud. Read-only: it never writes to the device.
+  fields:
+    device_number:
+      name: Device number
+      description: The device's OEC network ID.
+      required: true
+      selector:
+        text:
+    find_value:
+      name: Find value
+      description: Marks parameters that hold this number, such as a counter shown in the app.
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 4294967295
+          mode: box
+    tolerance:
+      name: Tolerance
+      description: How far a value may be from the number to find.
+      required: false
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 10000
+          mode: box
