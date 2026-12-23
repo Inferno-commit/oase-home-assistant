@@ -7,8 +7,9 @@ import voluptuous as vol
 from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.service import async_register_admin_service
 
-from pyoase import onet, rdm
+from pyoase import OaseError, onet, rdm
 
 from .const import CONF_LOCAL_CREDENTIALS, DOMAIN
 from .local import (
@@ -17,14 +18,29 @@ from .local import (
     async_open_tls_session,
     async_read_egc_devices,
 )
+from .parameter_scan import async_scan_device
 
 SERVICE_LOCAL_READ = "local_read"
 _LOCAL_ERRORS = (ConnectionError, OSError, TimeoutError, ValueError)
+SERVICE_READ_DEVICE_PARAMETERS = "read_device_parameters"
 ATTR_GATEWAY_ID = "gateway_id"
+ATTR_DEVICE_NUMBER = "device_number"
+ATTR_FIND_VALUE = "find_value"
+ATTR_TOLERANCE = "tolerance"
 
 _SERVICE_LOCAL_READ_SCHEMA = vol.Schema(
     {
         vol.Optional(ATTR_GATEWAY_ID): cv.string,
+    }
+)
+
+_SERVICE_READ_DEVICE_PARAMETERS_SCHEMA = vol.Schema(
+    {
+        vol.Required(ATTR_DEVICE_NUMBER): cv.positive_int,
+        vol.Optional(ATTR_FIND_VALUE): cv.positive_int,
+        vol.Optional(ATTR_TOLERANCE, default=0): vol.All(
+            vol.Coerce(int), vol.Range(min=0, max=10000)
+        ),
     }
 )
 
@@ -70,6 +86,40 @@ def async_setup_services(hass: HomeAssistant) -> None:
         schema=_SERVICE_LOCAL_READ_SCHEMA,
         supports_response=SupportsResponse.ONLY,
     )
+
+    async def _async_read_device_parameters(call: ServiceCall) -> ServiceResponse:
+        client, gateway_id, device = _attached_device(hass, call.data[ATTR_DEVICE_NUMBER])
+        try:
+            return await async_scan_device(
+                client,
+                gateway_id,
+                device,
+                find_value=call.data.get(ATTR_FIND_VALUE),
+                tolerance=call.data[ATTR_TOLERANCE],
+            )
+        except OaseError as err:
+            raise HomeAssistantError(f"OASE parameter read failed: {err}") from err
+
+    # Admin only: the raw reply is a diagnostic, not something for dashboards.
+    async_register_admin_service(
+        hass,
+        DOMAIN,
+        SERVICE_READ_DEVICE_PARAMETERS,
+        _async_read_device_parameters,
+        schema=_SERVICE_READ_DEVICE_PARAMETERS_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+
+
+def _attached_device(hass: HomeAssistant, device_number: int):
+    """Find an attached device by its OEC network id, with its cloud client."""
+    for entry in hass.config_entries.async_loaded_entries(DOMAIN):
+        coordinator = entry.runtime_data
+        for gateway in coordinator.data.gateways:
+            for device in gateway.devices:
+                if device.device_number == device_number:
+                    return coordinator.client, gateway.id, device
+    raise HomeAssistantError(f"No attached OASE device has number {device_number}")
 
 
 def _cached_controller(hass: HomeAssistant, gateway_id: str | None) -> tuple[str, str, str]:
