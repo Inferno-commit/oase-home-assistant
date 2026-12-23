@@ -11,6 +11,8 @@ from typing import Any
 
 from pyoase import Device, OaseAuthError, OaseCloudClient, OaseError, OaseResponseError, rdm
 
+from .rdm_read import async_rdm_read
+
 _PID_SENSOR_DEFINITION = 0x0200
 _MANUFACTURER_PIDS = range(0x8000, 0xFFE0)
 #: Descriptive standard parameters worth showing next to the manufacturer ones.
@@ -48,9 +50,7 @@ async def async_scan_device(
     async def _async_get(label: str, pid: int, data: bytes = b"") -> bytes | None:
         nonlocal failures
         try:
-            reply = await client.async_rdm_request(
-                gateway_id, uid, rdm.CommandClass.GET_COMMAND, pid, data
-            )
+            reply = await async_rdm_read(client, gateway_id, uid, pid, data)
         except OaseAuthError:
             raise  # Retrying every parameter would only repeat the failed login.
         except _READ_ERRORS as err:
@@ -60,7 +60,7 @@ async def async_scan_device(
                 failures += 1
             return None
         failures = 0
-        return reply.data
+        return reply
 
     declared_raw = await _async_get("0x0050", rdm.Pid.SUPPORTED_PARAMETERS)
     declared = rdm.parse_supported_parameters(declared_raw or b"")
