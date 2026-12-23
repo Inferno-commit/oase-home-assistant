@@ -13,7 +13,7 @@ from custom_components.oase_control.const import DOMAIN
 from custom_components.oase_control.parameter_scan import async_scan_device, find_matches
 from custom_components.oase_control.services import async_setup_services
 
-DEVICE = SimpleNamespace(device_number=1688349174, device_type="GardenFilter")
+DEVICE = SimpleNamespace(device_number=1234567890, device_type="GardenFilter")
 DEFINITION = bytes([0, 0x00, 0x01, 0x01]) + bytes(9) + b"Water"
 REPLIES = {
     (0x0050, b""): struct.pack(">4H", 0x1001, 0x0201, 0x8020, 0x8021),
@@ -114,7 +114,7 @@ async def _call(hass, **data):
 async def test_service_accepts_the_id_as_text(hass):
     """The app shows the network id, so it can be pasted as text."""
     _load_entry(hass, FakeClient())
-    response = await _call(hass, device_number="1688349174", find_value=139320)
+    response = await _call(hass, device_number="1234567890", find_value=139320)
     assert response["parameters"]["0x8020"]["matches"]
 
 
