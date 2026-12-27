@@ -41,6 +41,8 @@ _SESSION_ERRORS: Final = (ConnectionError, OSError, TimeoutError, ValueError)
 # Reconnect delays after failed connects; a rejected credential waits longest.
 _RECONNECT_BACKOFF_MIN: Final = 5.0
 _RECONNECT_BACKOFF_MAX: Final = 300.0
+# Doubling stops here, past the maximum, so a long outage cannot overflow a float.
+_RECONNECT_BACKOFF_MAX_DOUBLINGS: Final = 6
 # Hardware-verified local cloud-state request/reply pair.  The first response
 # byte is 0/1 for cloud connection disabled/enabled; the remaining bytes are
 # retained by the controller protocol but are not exposed until understood.
@@ -566,7 +568,11 @@ class OaseLocalSessionManager:
             delay = (
                 _RECONNECT_BACKOFF_MAX
                 if isinstance(err, OaseLocalAuthenticationError)
-                else min(_RECONNECT_BACKOFF_MIN * 2 ** (failures - 1), _RECONNECT_BACKOFF_MAX)
+                else min(
+                    _RECONNECT_BACKOFF_MIN
+                    * 2 ** min(failures - 1, _RECONNECT_BACKOFF_MAX_DOUBLINGS),
+                    _RECONNECT_BACKOFF_MAX,
+                )
             )
             self._backoff[gateway_id] = _ReconnectBackoff(
                 asyncio.get_running_loop().time() + delay, failures, credential_hash

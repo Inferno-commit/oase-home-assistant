@@ -710,6 +710,21 @@ async def test_failed_connects_back_off_until_the_retry_time():
     assert manager._backoff["gateway-id"].failures == 2
 
 
+async def test_backoff_stays_at_the_maximum_after_a_very_long_outage():
+    """Days of failed connects must not overflow the delay calculation."""
+    manager = OaseLocalSessionManager()
+    manager._async_connect = AsyncMock(side_effect=OaseLocalTransportError("not found"))
+    manager._backoff["gateway-id"] = local._ReconnectBackoff(0.0, 5000, hash("credential"))
+    loop_time = asyncio.get_running_loop().time()
+
+    with pytest.raises(OaseLocalTransportError):
+        await manager.async_read_egc_devices("gateway-id", "serial", "credential")
+
+    backoff = manager._backoff["gateway-id"]
+    assert backoff.failures == 5001
+    assert backoff.retry_at == pytest.approx(loop_time + local._RECONNECT_BACKOFF_MAX, abs=5)
+
+
 async def test_rejected_credential_backs_off_longest_but_a_new_one_is_tried_at_once():
     """A wrong password is not retried every 5 s, but a refreshed one is."""
     manager = OaseLocalSessionManager()
