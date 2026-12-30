@@ -19,7 +19,8 @@ O-Net frame handling.
 - Local-first reads and writes for FM-Master outlets and discovered EGC devices;
   cloud relay fallback when local communication is unavailable
 - Five-minute readings that devices report themselves: water temperature, drum
-  filter cleaning cycles, pump speed, power consumption and motor failures
+  filter cleaning cycles, fleece left on a fleece filter, pump speed, power
+  consumption and motor failures
 - Read-only `oase_control.read_device_parameters` action (administrators only)
   that lists the parameters and sensors an attached device declares
 
