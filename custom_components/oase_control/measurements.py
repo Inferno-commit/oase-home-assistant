@@ -30,11 +30,15 @@ CLEANINGS_TOTAL = "cleanings_total"
 SPEED = "speed"
 POWER = "power"
 MOTOR_FAILURES = "motor_failures"
+FLEECE_REMAINING = "fleece_remaining"
+FLEECE_DAYS_LEFT = "fleece_days_left"
+FLEECE_USED_24H = "fleece_used_24h"
 
-#: Sensor labels as reported by a ProfiClear drum filter and an AquaMax pump.
+#: Sensor labels as reported by ProfiClear drum and fleece filters and an AquaMax pump.
 _LABELS = {
     "watertemperature": WATER_TEMPERATURE,
     "watertemp": WATER_TEMPERATURE,
+    "watertemperaturec": WATER_TEMPERATURE,  # Fleece filters report °C and °F separately.
     "cleansin24h": CLEANINGS_24H,
     "actualspeed": SPEED,
     "power": POWER,
@@ -44,6 +48,12 @@ _PID_SENSOR_DEFINITION = 0x0200
 #: Lifetime cleaning cycles of a drum filter; equals the figure in the OASE app.
 _PID_CLEANINGS_TOTAL = 0x802E
 _FILTER_TYPE = "GardenFilter"
+#: Only fleece filters have this sensor, so it tells them from drum filters.
+_FLEECE_LABEL = "er23fleeceempty"
+#: Metres left on the roll and metres on a full roll. Both read 200 on the new
+#: roll these were identified with, so the lowest of the two is what is left.
+_PIDS_FLEECE_LENGTH = (0x8054, 0x8055)
+_PIDS_FLEECE = {FLEECE_DAYS_LEFT: 0x8056, FLEECE_USED_24H: 0x8057}
 _SENSOR_COUNT_OFFSET = 18
 _MAX_SENSORS = 32
 _MAX_DISCOVERY_ATTEMPTS = 3
@@ -60,6 +70,7 @@ class _DeviceSensors:
     """The sensors found on one device, keyed by measurement."""
 
     definitions: dict[str, tuple[int, bytes]] = field(default_factory=dict)
+    has_fleece: bool = False
     attempts: int = 0
     complete: bool = False
 
@@ -147,6 +158,23 @@ class OaseMeasurementCoordinator(DataUpdateCoordinator[Measurements]):
                 raw = b""
             if len(raw) == 4:
                 values[CLEANINGS_TOTAL] = int.from_bytes(raw, "big")
+        if sensors.has_fleece:
+            values.update(await self._async_read_fleece(gateway_id, uid))
+        return values
+
+    async def _async_read_fleece(self, gateway_id: str, uid: rdm.Uid) -> dict[str, float]:
+        """Read the roll figures that the OASE app shows for a fleece filter."""
+        read: dict[int, int] = {}
+        for pid in (*_PIDS_FLEECE_LENGTH, *_PIDS_FLEECE.values()):
+            try:
+                raw = await async_rdm_read(self._inventory.client, gateway_id, uid, pid)
+            except _BAD_REPLY:
+                continue
+            if len(raw) == 2:
+                read[pid] = int.from_bytes(raw, "big")
+        values = {name: read[pid] for name, pid in _PIDS_FLEECE.items() if pid in read}
+        if all(pid in read for pid in _PIDS_FLEECE_LENGTH):
+            values[FLEECE_REMAINING] = min(read[pid] for pid in _PIDS_FLEECE_LENGTH)
         return values
 
     async def _async_discover(
@@ -172,6 +200,10 @@ class OaseMeasurementCoordinator(DataUpdateCoordinator[Measurements]):
                 failed = True
                 continue
             label = describe_sensor(number, definition, None).get("label", "")
-            if name := _LABELS.get(label.replace("_", "").lower()):
+            # A degree sign is not ASCII and does not survive decoding.
+            label = label.encode("ascii", "ignore").decode().replace("_", "").lower()
+            if label == _FLEECE_LABEL:
+                sensors.has_fleece = True
+            if name := _LABELS.get(label):
                 sensors.definitions[name] = (number, definition)
         sensors.complete = not failed or sensors.attempts >= _MAX_DISCOVERY_ATTEMPTS

@@ -98,6 +98,58 @@ async def test_reads_filter_and_pump(hass):
     assert len(client.reads) == 5, "definitions are only read once"
 
 
+def _fleece_replies(remaining, first=0x8054):
+    """Answers of a Fleece 750, whose temperature labels end in a degree sign."""
+    second = 0x8055 if first == 0x8054 else 0x8054
+    return {
+        (FILTER, 0x0060, b""): bytes(18) + b"\x03",
+        (FILTER, 0x0200, b"\x00"): _definition(0, 0, 1, 0, "Water_Temperature_")
+        + b"\xb0C",
+        (FILTER, 0x0200, b"\x01"): _definition(1, 0, 1, 0, "Water_Temperature_")
+        + b"\xb0F",
+        (FILTER, 0x0200, b"\x02"): _definition(2, 0x1C, 0, 0, "Er23_Fleece_empty"),
+        (FILTER, 0x0201, b"\x00"): _value(0, 8),
+        (FILTER, 0x0201, b"\x01"): _value(1, 46),
+        (FILTER, 0x802E, b""): struct.pack(">I", 1000),
+        (FILTER, first, b""): struct.pack(">H", remaining),
+        (FILTER, second, b""): struct.pack(">H", 200),
+        (FILTER, 0x8056, b""): struct.pack(">H", 16),
+        (FILTER, 0x8057, b""): struct.pack(">H", 12),
+    }
+
+
+@pytest.mark.parametrize("first", [0x8054, 0x8055])
+@pytest.mark.parametrize("remaining", [200, 150, 0])
+async def test_fleece_filter(hass, remaining, first):
+    """The roll figures match the app, whichever parameter holds the remainder."""
+    client, _, measurements = _setup(hass)
+    client.replies = _fleece_replies(remaining, first)
+    await measurements.async_refresh()
+    assert measurements.data[("gw", FILTER)] == {
+        "water_temperature": 8.0,
+        "cleanings_total": 1000,
+        "fleece_remaining": remaining,
+        "fleece_days_left": 16,
+        "fleece_used_24h": 12,
+    }
+
+
+async def test_unread_roll_length_gives_no_remainder(hass):
+    """Without both lengths it is unknown which one is the remainder."""
+    client, _, measurements = _setup(hass)
+    client.replies = _fleece_replies(150)
+    del client.replies[(FILTER, 0x8054, b"")]
+    await measurements.async_refresh()
+    assert "fleece_remaining" not in measurements.data[("gw", FILTER)]
+
+
+async def test_drum_filter_is_not_asked_for_fleece(hass):
+    """Fleece parameters may mean something else on another filter."""
+    client, _, measurements = _setup(hass)
+    await measurements.async_refresh()
+    assert not {pid for _, pid in client.reads} & {0x8054, 0x8055, 0x8056, 0x8057}
+
+
 async def test_short_outage_keeps_the_last_value_but_not_for_long(hass):
     """Two missed reads are bridged; the third makes the value disappear."""
     client, _, measurements = _setup(hass)
